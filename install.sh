@@ -23,8 +23,28 @@ read -rsp "请输入 XBoard 通讯密钥 TOKEN: " PANEL_TOKEN
 echo
 read -rp "请输入节点列表，例如 3047:vless,8881:shadowsocks: " NODES
 
+# These values are written to a UTF-8 .env file and later parsed by Python.
+# Clipboard input can contain terminal control bytes or non-UTF-8 bytes.
+sanitize_ascii() {
+  LC_ALL=C tr -cd '\011\012\015\040-\176'
+}
+
+PANEL_URL="$(printf '%s' "$PANEL_URL" | sanitize_ascii)"
+PANEL_TOKEN="$(printf '%s' "$PANEL_TOKEN" | sanitize_ascii)"
+NODES="$(printf '%s' "$NODES" | sanitize_ascii | tr -d '[:space:]')"
+
 if [ -z "$PANEL_URL" ] || [ -z "$PANEL_TOKEN" ] || [ -z "$NODES" ]; then
   echo "PANEL_URL / PANEL_TOKEN / NODES 不能为空"
+  exit 1
+fi
+
+if ! printf '%s' "$PANEL_URL" | grep -Eq '^https?://[^[:space:]]+$'; then
+  echo "PANEL_URL 格式错误，必须是 http:// 或 https:// 地址"
+  exit 1
+fi
+
+if ! printf '%s' "$NODES" | grep -Eq '^[0-9]+:(vless|vmess|trojan|shadowsocks)(,[0-9]+:(vless|vmess|trojan|shadowsocks))*$'; then
+  echo "NODES 格式错误，示例：3047:vless,8881:shadowsocks"
   exit 1
 fi
 

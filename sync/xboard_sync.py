@@ -25,7 +25,15 @@ def load_env():
     if not p.exists():
         raise RuntimeError(f"配置文件不存在: {ENV_PATH}")
 
-    for line in p.read_text().splitlines():
+    try:
+        text = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise RuntimeError(
+            f"配置文件不是有效的 UTF-8：{ENV_PATH}。请重新运行安装程序，"
+            "不要从富文本终端粘贴带有隐藏字节的参数。"
+        ) from exc
+
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
