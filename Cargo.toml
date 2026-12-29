@@ -1,0 +1,38 @@
+[package]
+name = "xbr"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.85"
+description = "XBoard node agent for the official Xray-core, built for small NAT VPSes"
+license = "MIT"
+publish = false
+
+[lib]
+name = "xbr"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xbr"
+path = "src/main.rs"
+
+[dependencies]
+bytes = "1"
+flate2 = "1"
+h2 = "0.4"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+tokio = { version = "1", features = ["rt", "net", "time", "process", "signal", "macros", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

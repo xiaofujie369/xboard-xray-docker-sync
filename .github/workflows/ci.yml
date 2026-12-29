@@ -3,30 +3,23 @@ name: CI
 on:
   pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
-  python:
+  test:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install dependencies
-        run: python -m pip install --upgrade pip requests
-
-      - name: Compile Python scripts
-        run: python -m py_compile sync/xboard_sync.py sync/xboard_report.py
-
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Validate shell syntax
-        run: bash -n install.sh update.sh uninstall.sh sync/healthcheck.sh sync/manage.sh
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup component add clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release --bin xbr --example compile
+      - run: pip install requests || pip install --break-system-packages requests
+      - run: python3 tests/differential.py target/release/examples/compile 10000 ${{ github.run_number }}
+      - name: Integration test with the pinned official Xray
+        run: |
+          curl -fsSLO https://github.com/XTLS/Xray-core/releases/download/v26.5.9/Xray-linux-64.zip
+          echo "f56c106b7c0159ad386bccd340faa5bbf55fd5c15821ec9e63e6a6ba11d3d1c7  Xray-linux-64.zip" | sha256sum -c
+          unzip -q Xray-linux-64.zip -d /tmp/xray
+          sudo python3 tests/integration.py target/release/xbr /tmp/xray
+      - run: for f in *.sh scripts/*.sh tests/*.sh; do sh -n "$f"; done

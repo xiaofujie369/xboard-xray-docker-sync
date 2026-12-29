@@ -1,437 +1,119 @@
-# XBoard Xray Docker Sync
+# XBoard Xray 节点（xbr）
 
-Official xray-core Docker deployment with XBoard panel sync and traffic report.
+把 [XBoard](https://github.com/cedar2025/Xboard) 面板的节点配置同步到官方 Xray-core，并上报流量、在线用户和机器状态。
 
-This project does not use Xboard-Node, V2bX, or XrayR. It uses official xray-core plus lightweight Python sync/report scripts.
+2.0 用 Rust 重写，面向小内存 NAT VPS：一个约 2.5MB 的静态程序直接管理 Xray，不再需要 Docker、Python 或任何运行库。安装的都是编译好的文件，不在 VPS 上编译。
 
-## Features
+## 配置要求
 
-- Official xray-core Docker
-- XBoard node config sync
-- XBoard user sync
-- XBoard traffic report
-- Multi-node support
-- Multi-protocol support
-- systemd auto start
-- Restart on failure after 60 seconds
-- Health check script
+| | |
+|---|---|
+| 内存 | 128MB 可用（xbr 约 3–5MB，Xray 约 35–45MB） |
+| 硬盘 | 约 70MB，安装过程中约需 150MB |
+| 系统 | systemd（Debian / Ubuntu / CentOS 等）或 OpenRC（Alpine） |
+| CPU | x86_64、arm64 |
 
-## Supported Protocols
+## 安装
 
-Supported by official xray-core:
+```sh
+curl -fsSL https://raw.githubusercontent.com/xiaofujie369/xboard-xray-docker-sync/main/install.sh -o install.sh
+sh install.sh
+```
 
-- VLESS
-- VLESS Reality
-- VMess
-- Trojan
-- Shadowsocks
-- Shadowsocks TCP/UDP
+没有 curl 时用 `wget -O install.sh 地址`。
 
-Not supported by official xray-core:
+批量下发时用环境变量提供参数，不会提问：
 
-- AnyTLS
-- Hysteria2
-- TUIC
+```sh
+PANEL_URL=https://面板地址 PANEL_TOKEN=通讯密钥 NODES=3047:vless,8881:shadowsocks sh install.sh
+```
 
-Use sing-box for AnyTLS, Hysteria2, and TUIC.
+安装脚本先检查面板和节点，不通过就退出，不改动正在运行的服务。下载的文件按 `install.sh` 里写死的 SHA-256 校验。
 
-## Tested
+GitHub Release 不支持 IPv6。纯 IPv6 机器请把 `dist` 里的文件放到自己的地址，再加上 `XBR_BASE=https://你的地址`。
 
-- VLESS Reality
-- Shadowsocks chacha20-ietf-poly1305
+### 从旧版（Python + Docker）升级
 
-## Important Notes
+直接运行同一个安装脚本，或在旧菜单里选“更新脚本”。原来的 `/opt/xray-sync/.env` 会沿用。旧服务在新版检查通过后才停止；新版启动失败会自动恢复旧版。
 
-Do not commit real secrets:
+旧的 `xray-core` 容器只停止、不删除。确认正常且没有其他容器后，卸载 Docker 可以再省约 120MB 内存。
 
-- PANEL_TOKEN
-- Reality privateKey
-- Shadowsocks server_key
-- User UUID list
-- /opt/xray-sync/.env
+旧版代码保留在标签 [`v1-python`](https://github.com/xiaofujie369/xboard-xray-docker-sync/tree/v1-python)。
 
-For Shadowsocks 2022:
+## 使用
 
-- 2022-blake3-aes-256-gcm requires valid base64 PSK for server and clients.
-- If your XBoard only returns UUID as user password, use chacha20-ietf-poly1305 or aes-128-gcm instead.
+```
+xbr            管理菜单
+xbr status     运行状态
+xbr sync       立即同步面板配置
+xbr check      只检查面板连接和节点配置，不改动任何东西
+xbr logs       查看日志
+```
 
-## Quick Install
+NAT 机器上，面板里节点的“服务端口”填内部端口，“连接端口”填商家映射出来的外部端口。
 
-bash <(curl -fsSL https://raw.githubusercontent.com/xiaofujie369/xboard-xray-docker-sync/main/install.sh)
+## 支持的协议
 
-After installation, use the management menu:
+VLESS（Reality、TLS、Vision）、VMess、Trojan、Shadowsocks（含 2022）。传输层支持 TCP、WebSocket、gRPC、HTTPUpgrade、XHTTP、mKCP。
 
-xbr
+AnyTLS、Hysteria2、TUIC 不在支持范围内。
 
-## Manual Install
+`NODES` 格式为 `节点ID:协议`，多个用逗号分隔，例如 `3047:vless,8881:shadowsocks,8882:trojan`。
 
-git clone https://github.com/xiaofujie369/xboard-xray-docker-sync.git
-cd xboard-xray-docker-sync
-bash install.sh
+节点自定义出站和路由见 [docs/custom-outbounds.md](docs/custom-outbounds.md)。
 
-## Node List Format
+## 与旧版的区别
 
-NODES=node_id:protocol,node_id:protocol
+- **用户增减不再重启 Xray**，其他用户的连接不受影响。只有端口、协议、证书路径、路由等变化才重启。旧版每次用户变化都会重启，Reality 节点重启后约有 5 秒无法连接。
+- 被移除的用户不能再建立新连接，已经建立的连接会保留到断开为止。
+- 面板数据没有变化时只交换一次 304 响应，不重复下载用户列表。
+- 面板暂时不可用时，未上报的流量存在本地，恢复后补报，重启也不会丢。如果请求已发出但没有收到结果，这部分流量不再重发，避免重复计费。
+- 停止或重启前会先上报最后一段流量。
+- 面板下发了 Xray 无法运行的配置时，继续使用旧配置。
+- 访问记录通过内存管道交给 xbr 统计在线用户，默认不写硬盘。日志超过 5MB 自动清空。
+- Xray 以普通用户身份运行，只保留绑定低端口的权限。
 
-Examples:
+## 可选设置
 
-NODES=3047:vless
-NODES=3047:vless,8881:shadowsocks
-NODES=3047:vless,8881:shadowsocks,8882:trojan,8883:vmess
+写在 `/opt/xray-sync/.env`，修改后运行 `xbr` 选“重启服务”。
 
-## Runtime Files
+| 设置 | 默认 | 说明 |
+|---|---|---|
+| `SYNC_INTERVAL` | 60 | 同步间隔（秒） |
+| `REPORT_INTERVAL` | 60 | 上报间隔（秒） |
+| `REPORT_ONLINE_TTL` | 180 | 用户无活动多少秒后算离线 |
+| `XRAY_MEMORY_LIMIT_MB` | 自动 | Xray 内存软上限；内存 ≤600MB 的机器自动设为一半 |
+| `XRAY_GOGC` | 自动 | Go 垃圾回收频率，越小越省内存、越耗 CPU |
+| `XRAY_BUFFER_KB` | 自动 | 每条连接的缓冲 |
+| `XRAY_ACCESS_LOG_ENABLED` | false | 把访问记录保存到 `/opt/xray/logs/access.log` |
+| `XRAY_LOG_MAX_MB` | 5 | 单个日志上限 |
+| `XRAY_PRESTART_TEST` | true | 换配置前先检测（空闲内存不足 90MB 时跳过） |
+| `XRAY_ENABLE_PANEL_ROUTES` | true | 使用面板路由组 |
+| `XRAY_ENABLE_PANEL_DNS_ROUTES` | true | 使用面板路由组里的 DNS |
+| `XRAY_ENABLE_PANEL_DEFAULT_DNS` | false | 允许面板把 DNS 规则设为全局默认 |
 
-/opt/xray
-/opt/xray/config/config.json
-/opt/xray/docker-compose.yml
-/opt/xray/logs/access.log
-/opt/xray-sync
-/opt/xray-sync/.env
-/opt/xray-sync/report_state.json
-/opt/xray-sync/xboard_sync.py
-/opt/xray-sync/xboard_report.py
-/opt/xray-sync/healthcheck.sh
+## 文件位置
 
-## Services
+```
+/usr/local/bin/xbr             主程序
+/opt/xray-sync/.env            面板配置
+/opt/xray/bin/                 官方 Xray-core 26.5.9 和规则文件
+/opt/xray/config/config.json   生成的配置（不要手动修改）
+/opt/xray/logs/                日志
+```
 
-systemctl status xboard-sync --no-pager
-systemctl status xboard-report --no-pager
+## 开发
 
-## Management Menu
+```sh
+cargo test
+cargo build --release --example compile && python3 tests/differential.py target/release/examples/compile
+```
 
-Run as root:
+- `tests/differential.py`：用随机面板数据和旧版 Python 逐字节对比生成的配置
+- `tests/integration.py`：模拟面板 + 真实 Xray 服务端和客户端，需在容器里以 root 运行
+- `tests/load.sh`、`tests/install.sh`：128MB 容器压测、Alpine 安装测试
+- `scripts/package.sh`：打包并把校验值写进 `install.sh`
 
-xbr
+## 许可
 
-The longer `xray-sync` command is still installed as a compatibility alias.
-
-Menu features:
-
-- Edit panel config
-- Install, update, uninstall
-- Start, stop, restart services
-- View status and logs
-- Sync panel config now
-- Inspect generated node config
-- Check Xray config JSON and port conflicts
-- Check TLS certificate files and openssl output
-- Open generated node ports in ufw
-- Backup and restore config.json
-
-## Health Check
-
-/opt/xray-sync/healthcheck.sh
-
-## Traffic and Online Reporting
-
-xboard-report reads Xray Stats API and reports to XBoard through `/api/v2/server/report`.
-Each report includes node status, so the panel can keep the node online even when no user traffic is generated.
-
-It also reads /opt/xray/logs/access.log incrementally to report real user IPs and online counts.
-Recently active users are kept for `REPORT_ONLINE_TTL` seconds, default `180`, so online counts do not drop just because no new access log line appeared in the current report window.
-
-If online users or traffic are not visible, run:
-
-/opt/xray-sync/healthcheck.sh
-journalctl -u xboard-report -n 100 --no-pager
-
-## Update
-
-cd xboard-xray-docker-sync
-git pull
-bash update.sh
-
-## Uninstall
-
-bash uninstall.sh
-
-## Firewall
-
-Open all node ports in your server firewall and cloud security group.
-
-Example:
-
-ufw allow 31059/tcp
-ufw allow 45123/tcp
-ufw allow 45123/udp
-
-## License
-
-MIT
-
-## Custom Outbounds and Routes
-
-This project supports XBoard per-node custom outbounds and custom routes.
-
-You can configure different outbound rules for each node in XBoard.
-
-XBoard route groups selected on a node are also synced. `block`, `direct`, and `proxy` actions are compiled into Xray routing rules bound to that node inbound; `dns` actions are compiled into Xray DNS server rules. Dangerous global matchers such as `*`, `0.0.0.0/0`, and `::/0` are ignored in panel route groups by default, and wildcard default DNS routes are ignored unless `XRAY_ENABLE_PANEL_DEFAULT_DNS=true` is set.
-
-Custom outbounds are definitions only; they do not affect traffic until a custom route or panel proxy route references them. Per-node custom outbound tags are automatically scoped, so two nodes can both define `ss-us` without sharing the same outbound. Per-node custom routes are forced to the current node inbound; routes targeting another node inbound are ignored for stability.
-If a route references an outbound that is not defined on that node, that route is ignored instead of being written into Xray config.
-
-Example:
-
-- Node 249 uses VLESS Reality inbound on port 443
-- Node 249 custom outbound uses another upstream VLESS/TLS/Vision node
-- Only traffic from inbound tag `vless-443` will be routed to this outbound
-
-### Custom Route Example
-
-```json
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "relay-vless-tls"
-  }
-]
-[
-  {
-    "tag": "relay-vless-tls",
-    "protocol": "vless",
-    "settings": {
-      "vnext": [
-        {
-          "address": "example.com",
-          "port": 443,
-          "users": [
-            {
-              "id": "YOUR-UPSTREAM-VLESS-UUID",
-              "encryption": "none",
-              "flow": "xtls-rprx-vision"
-            }
-          ]
-        }
-      ]
-    },
-    "streamSettings": {
-      "network": "tcp",
-      "security": "tls",
-      "tlsSettings": {
-        "serverName": "example.com",
-        "allowInsecure": false,
-        "fingerprint": "edge"
-      }
-    }
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "relay-vless-tls"
-  }
-]
-[
-  {
-    "tag": "relay-vless-reality",
-    "protocol": "vless",
-    "settings": {
-      "vnext": [
-        {
-          "address": "example.com",
-          "port": 443,
-          "users": [
-            {
-              "id": "YOUR-UPSTREAM-VLESS-UUID",
-              "encryption": "none",
-              "flow": "xtls-rprx-vision"
-            }
-          ]
-        }
-      ]
-    },
-    "streamSettings": {
-      "network": "tcp",
-      "security": "reality",
-      "realitySettings": {
-        "serverName": "www.microsoft.com",
-        "fingerprint": "edge",
-        "publicKey": "YOUR-REALITY-PUBLIC-KEY",
-        "shortId": "YOUR-REALITY-SHORT-ID",
-        "spiderX": "/"
-      }
-    }
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "relay-vless-reality"
-  }
-]
-[
-  {
-    "tag": "relay-trojan-tls",
-    "protocol": "trojan",
-    "settings": {
-      "servers": [
-        {
-          "address": "example.com",
-          "port": 443,
-          "password": "YOUR-TROJAN-PASSWORD"
-        }
-      ]
-    },
-    "streamSettings": {
-      "network": "tcp",
-      "security": "tls",
-      "tlsSettings": {
-        "serverName": "example.com",
-        "allowInsecure": false,
-        "fingerprint": "edge"
-      }
-    }
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "relay-trojan-tls"
-  }
-]
-[
-  {
-    "tag": "relay-shadowsocks",
-    "protocol": "shadowsocks",
-    "settings": {
-      "servers": [
-        {
-          "address": "example.com",
-          "port": 8388,
-          "method": "chacha20-ietf-poly1305",
-          "password": "YOUR-SHADOWSOCKS-PASSWORD"
-        }
-      ]
-    }
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "relay-shadowsocks"
-  }
-]
-[
-  {
-    "tag": "relay-socks5",
-    "protocol": "socks",
-    "settings": {
-      "servers": [
-        {
-          "address": "example.com",
-          "port": 1080,
-          "users": [
-            {
-              "user": "YOUR-SOCKS-USER",
-              "pass": "YOUR-SOCKS-PASSWORD"
-            }
-          ]
-        }
-      ]
-    }
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "relay-socks5"
-  }
-]
-[
-  {
-    "tag": "relay-http",
-    "protocol": "http",
-    "settings": {
-      "servers": [
-        {
-          "address": "example.com",
-          "port": 8080,
-          "users": [
-            {
-              "user": "YOUR-HTTP-USER",
-              "pass": "YOUR-HTTP-PASSWORD"
-            }
-          ]
-        }
-      ]
-    }
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "relay-http"
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "direct"
-  }
-]
-[
-  {
-    "type": "field",
-    "inboundTag": [
-      "vless-443"
-    ],
-    "outboundTag": "block"
-  }
-]
-
----
-
-## 3. 提交并推送
-
-```bash
-git status
-
-git add sync/xboard_sync.py README.md
-
-git commit -m "Support XBoard per-node custom outbounds and add outbound examples"
-
-git push
-
-## Custom Outbounds
-
-This project supports XBoard per-node custom outbounds and custom routes.
-
-See:
-
-docs/custom-outbounds.md
-
-Supported common custom outbound examples:
-
-- VLESS + TLS + Vision
-- VLESS + TLS
-- VLESS + Reality
-- Trojan + TLS
-- Shadowsocks
-- SOCKS5
-- HTTP Proxy
-- Direct route
-- Block route
+本项目为 MIT。发布包内含未修改的官方 [Xray-core](https://github.com/XTLS/Xray-core/tree/v26.5.9)，使用 MPL-2.0 许可。
